@@ -90,11 +90,18 @@ jobs:
           path: ~/.cargo/registry
           key: cargo-${{ needs.find.outputs.build }}
           restore-keys: cargo-
+      # The built game, for the mod builds of this commit: they then compile the mod alone.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.APP }}/OrityRust/target
+          key: target-${{ needs.find.outputs.build }}
       - name: Check that the game builds
         working-directory: ${{ env.APP }}/OrityRust
         run: |
           [[ "$BUILD" =~ ^[0-9a-f]{40}$ ]]
           python3 tools/android_native_sdk.py prepare
+          # Cargo goes by file times: the same ones in every run, so the cached build of the game is used as it is.
+          (cd "$APP" && git ls-files -z -co --exclude-standard | xargs -0 touch -h -d "@$(git log -1 --format=%ct)")
           python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$PROFILE" --library-only
   register:
     needs: [find, warm]
