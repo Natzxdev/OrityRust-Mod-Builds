@@ -1,0 +1,92 @@
+# One mod for one build. Started by the Worker.
+# The job that compiles the mod runs its code (build scripts, macros): it gets no write access.
+name: build
+run-name: mod ${{ inputs.source }} for ${{ inputs.build }}
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        required: true
+      source:
+        description: SHA-256 of the .hmod in the inbox release
+        required: true
+permissions: {}
+env:
+  APP: /home/runner/work/OrityRust-Launcher/OrityRust-Launcher
+  BUILD: ${{ inputs.build }}
+  PROFILE: fast
+  RUSTFLAGS: -C prefer-dynamic
+  SOURCE: ${{ inputs.source }}
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      # The same folder the APK's build uses on GitHub, so paths in the build are the same.
+      - name: OrityRust at this build's commit
+        run: |
+          sudo mkdir -p "$APP" && sudo chown -R "$USER" "$APP"
+          cd "$APP"
+          git init -q
+          git fetch -q --depth 1 https://github.com/Natzxdev/OrityRust-Launcher "$BUILD"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Android build tools, Rust and cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          cd "$APP/OrityRust"
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo/registry
+          key: cargo-${{ inputs.build }}
+          restore-keys: cargo-
+      - name: Compile the mod beside the game
+        shell: bash
+        working-directory: ${{ env.APP }}/OrityRust
+        run: |
+          [[ "$BUILD" =~ ^[0-9a-f]{40}$ && "$SOURCE" =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p "$RUNNER_TEMP/out"
+          curl -fsSL -o "$RUNNER_TEMP/$SOURCE.hmod" "https://github.com/$GITHUB_REPOSITORY/releases/download/inbox/$SOURCE.hmod"
+          echo "$SOURCE  $RUNNER_TEMP/$SOURCE.hmod" | sha256sum -c -
+          {
+            python3 tools/android_native_sdk.py prepare
+            python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$PROFILE" --library-only
+            (cd "target/aarch64-linux-android/$PROFILE" && sha256sum libhorizon_android.so deps/lib*.so) > "$RUNNER_TEMP/game.sha256"
+            python3 tools/android_native_sdk.py mods "$RUNNER_TEMP/libs" "$RUNNER_TEMP/$SOURCE.hmod" --profile "$PROFILE" --abi arm64-v8a
+            (cd "target/aarch64-linux-android/$PROFILE" && sha256sum --quiet -c "$RUNNER_TEMP/game.sha256") \
+              || { echo "error: this mod changes the game's own libraries, so it cannot be built beside the APK"; rm -rf "$RUNNER_TEMP/libs"; exit 1; }
+            cp "$RUNNER_TEMP"/libs/native-mods.json "$RUNNER_TEMP"/libs/*.so "$RUNNER_TEMP/out/"
+          } 2>&1 | tee "$RUNNER_TEMP/out/build.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+  publish:
+    needs: compile
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: result
+          path: ${{ runner.temp }}/result
+      - run: mkdir -p "$RUNNER_TEMP/result" && python3 scripts/store.py publish "$BUILD" "$SOURCE" "$RUNNER_TEMP/result"

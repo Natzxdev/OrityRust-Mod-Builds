@@ -1,0 +1,65 @@
+# Serves a new APK: run once per build, with the commit the APK was built from.
+name: store-base
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Commit of the APK (40 characters)
+        required: true
+permissions:
+  contents: read
+env:
+  APP: /home/runner/work/OrityRust-Launcher/OrityRust-Launcher
+  BUILD: ${{ inputs.build }}
+  PROFILE: fast
+  RUSTFLAGS: -C prefer-dynamic
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      # The same folder the APK's build uses on GitHub, so paths in the build are the same.
+      - name: OrityRust at this build's commit
+        run: |
+          sudo mkdir -p "$APP" && sudo chown -R "$USER" "$APP"
+          cd "$APP"
+          git init -q
+          git fetch -q --depth 1 https://github.com/Natzxdev/OrityRust-Launcher "$BUILD"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Android build tools, Rust and cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          cd "$APP/OrityRust"
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry
+          key: cargo-${{ inputs.build }}
+          restore-keys: cargo-
+      - name: Check that the game builds
+        working-directory: ${{ env.APP }}/OrityRust
+        run: |
+          [[ "$BUILD" =~ ^[0-9a-f]{40}$ ]]
+          python3 tools/android_native_sdk.py prepare
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$PROFILE" --library-only
+  register:
+    needs: warm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/store.py register "$BUILD"
