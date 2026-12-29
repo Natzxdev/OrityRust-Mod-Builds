@@ -4,8 +4,8 @@
 // D1 binding: DB. Secret: GITHUB_TOKEN. Variable: REPO ("owner/name").
 
 const MAX_MOD = 10 * 1024 * 1024;
-const PER_ADDRESS_A_DAY = 5;
-const PER_DAY = 30;
+const PER_ADDRESS_A_DAY = 40;
+const PER_DAY = 100;
 const DAY = 86400;
 // A job older than this without an answer is lost: its row no longer blocks a new one.
 const LOST_AFTER = 2 * 3600;

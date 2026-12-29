@@ -81,9 +81,10 @@ def publish(commit, source, built):
             log = built / "build.log"
             text = log.read_text(errors="replace") if log.exists() else ""
             errors = [line[:160] for line in text.splitlines()
-                      if line.startswith(("error", "mods:"))][:4]
-            # Only a compile error is for good; a runner that ran out of anything is not.
-            settled = bool(re.search(r"error\[E\d+\]", text))
+                      if line.startswith(("error", "mods:")) or "path or git dependency" in line][:4]
+            # A compile error, or a mod this store can't build at all, is for good; a runner that ran out of
+            # anything is not.
+            settled = bool(re.search(r"error\[E\d+\]|needs the staged game|path or git dependency", text))
             put(tag, folder, f"{job}.failed.json", {
                 "state": "failed", "settled": settled, "at": int(time.time()), "job": job,
                 "error": (" ".join(errors) or f"The build failed: {problem}")[:600]})

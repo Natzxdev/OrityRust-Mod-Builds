@@ -11,4 +11,4 @@
    commit 40 karakter kalau mau langsung, untuk build lama, atau mengulang yang gagal.
    GitHub mematikan jadwal kalau repo 60 hari tanpa aktivitas: aktifkan lagi di tab Actions.
 
-Batas bawaan: 5 build per alamat dan 30 build total per hari (atas `worker/src/index.js`).
+Batas bawaan: 40 build per alamat dan 100 build total per hari (atas `worker/src/index.js`).
