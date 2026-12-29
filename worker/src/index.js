@@ -1,4 +1,4 @@
-// Copyright © 2026 Natzxdev and Ority Team (https://github.com/Natzxdev/OrityRust-Mod-Builds)
+// Copyright © 2026 Natzxdev (https://github.com/Natzxdev/OrityRust-Mod-Builds)
 // The door of the OrityRust mod store: takes a mod from a phone, hands it to GitHub Actions,
 // and says how the build is going. Libraries and answers live in GitHub releases, never here.
 // D1 binding: DB. Secret: GITHUB_TOKEN. Variable: REPO ("owner/name").

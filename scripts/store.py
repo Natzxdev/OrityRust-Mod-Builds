@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright © 2026 Natzxdev and Ority Team (https://github.com/Natzxdev/OrityRust-Mod-Builds)
+# Copyright © 2026 Natzxdev (https://github.com/Natzxdev/OrityRust-Mod-Builds)
 """What the workflows write to the releases. Runs only trusted code: never in the job that compiles a mod.
 
     store.py register COMMIT            list COMMIT in store/builds.json
