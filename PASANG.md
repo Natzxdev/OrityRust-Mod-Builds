@@ -7,7 +7,8 @@
    **Edit Cloudflare Workers**, tambah izin **Account > D1 > Edit**, lalu buat.
 4. Termux: `python scripts/pasang_cloudflare.py`, tempel kedua token saat diminta.
    Script membuat D1, memasang Worker, dan menulis alamatnya ke repo launcher.
-5. Setiap APK baru (arm64 dari workflow android): jalankan **Actions > store-base** dengan
-   commit 40 karakter dari APK itu. Tunggu hijau, baru Compile dari HP.
+5. APK baru didaftarkan otomatis (**store-base**, dicek tiap 30 menit). Jalankan manual dengan
+   commit 40 karakter kalau mau langsung, untuk build lama, atau mengulang yang gagal.
+   GitHub mematikan jadwal kalau repo 60 hari tanpa aktivitas: aktifkan lagi di tab Actions.
 
 Batas bawaan: 5 build per alamat dan 30 build total per hari (atas `worker/src/index.js`).

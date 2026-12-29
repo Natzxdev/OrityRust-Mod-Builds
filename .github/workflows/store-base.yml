@@ -1,20 +1,64 @@
-# Serves a new APK: run once per build, with the commit the APK was built from.
+# Serves a new APK. Every 30 minutes it takes the newest commit of main whose APK build is green, if the store
+# does not serve it yet. Run by hand with a commit to serve another one, or to retry one that failed.
 name: store-base
 on:
+  schedule:
+    - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
       build:
-        description: Commit of the APK (40 characters)
-        required: true
+        description: Commit of the APK (40 characters); empty for the newest green build
+        required: false
+concurrency:
+  group: store-base
+  cancel-in-progress: false
 permissions:
   contents: read
 env:
   APP: /home/runner/work/OrityRust-Launcher/OrityRust-Launcher
-  BUILD: ${{ inputs.build }}
   PROFILE: fast
   RUSTFLAGS: -C prefer-dynamic
 jobs:
+  find:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.find.outputs.build }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ASKED: ${{ inputs.build }}
+    steps:
+      - name: The commit to serve
+        id: find
+        shell: bash
+        run: |
+          build="$ASKED"
+          if [ -z "$build" ]; then
+            build=$(gh api "repos/Natzxdev/OrityRust-Launcher/actions/workflows/android.yml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""')
+            [ -n "$build" ] || { echo "No green APK build yet."; exit 0; }
+            code=$(curl -sSL -o builds.json -w '%{http_code}' "https://github.com/$GITHUB_REPOSITORY/releases/download/store/builds.json")
+            case "$code" in
+              200)
+                if jq -e --arg b "$build" 'any(.builds[]; .build == $b)' builds.json > /dev/null; then
+                  echo "$build is served already."; exit 0
+                fi ;;
+              404) ;;
+              *) echo "error: GitHub answered $code for builds.json"; exit 1 ;;
+            esac
+            # One that failed is not tried again every half hour: run by hand to retry it.
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/store" --jq '.assets[].name' 2>/dev/null | grep -qx "failed-$build"; then
+              echo "$build failed before."; exit 0
+            fi
+          fi
+          [[ "$build" =~ ^[0-9a-f]{40}$ ]] || { echo "error: not a commit: $build"; exit 1; }
+          echo "Serving $build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   warm:
+    needs: find
+    if: needs.find.outputs.build != ''
+    env:
+      BUILD: ${{ needs.find.outputs.build }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -44,7 +88,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cargo/registry
-          key: cargo-${{ inputs.build }}
+          key: cargo-${{ needs.find.outputs.build }}
           restore-keys: cargo-
       - name: Check that the game builds
         working-directory: ${{ env.APP }}/OrityRust
@@ -53,13 +97,30 @@ jobs:
           python3 tools/android_native_sdk.py prepare
           python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$PROFILE" --library-only
   register:
-    needs: warm
+    needs: [find, warm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
+      BUILD: ${{ needs.find.outputs.build }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/store.py register "$BUILD"
+
+  remember-failure:
+    needs: [find, warm]
+    if: failure() && needs.find.outputs.build != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      BUILD: ${{ needs.find.outputs.build }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh release view store > /dev/null 2>&1 || gh release create store --title store --notes "OrityRust mod store" --latest=false
+          echo "$GITHUB_RUN_ID" > "failed-$BUILD"
+          gh release upload store "failed-$BUILD" --clobber
