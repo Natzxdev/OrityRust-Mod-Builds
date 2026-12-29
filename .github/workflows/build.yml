@@ -44,7 +44,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           cd "$APP/OrityRust"
           bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
-          cargo install cargo-ndk --version 3.5.4 --locked
+          RUSTFLAGS= cargo install cargo-ndk --version 3.5.4 --locked
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cargo/registry
