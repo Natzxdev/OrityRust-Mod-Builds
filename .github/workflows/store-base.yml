@@ -110,6 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     env:
       BUILD: ${{ needs.find.outputs.build }}
       GH_TOKEN: ${{ github.token }}
@@ -117,6 +118,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/store.py register "$BUILD"
+      - name: Compile the catalog's mods ahead of the players
+        run: gh workflow run prebuild.yml --ref main -f build="$BUILD"
 
   remember-failure:
     needs: [find, warm]

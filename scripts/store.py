@@ -41,7 +41,11 @@ def read(tag, name, folder):
 def put(tag, folder, name, value=None):
     if value is not None:
         (folder / name).write_text(json.dumps(value))
-    gh("release", "upload", tag, str(folder / name), "--clobber")
+    # Many runs write index.json at once: one that meets another's upload tries again.
+    for wait in (2, 5, 10, 0):
+        if not gh("release", "upload", tag, str(folder / name), "--clobber", check=not wait).returncode:
+            return
+        time.sleep(wait)
 
 
 def register(commit):
