@@ -69,6 +69,8 @@ jobs:
           cd "$APP/OrityRust"
           python3 tools/android_native_sdk.py prepare
           (cd "$APP" && git ls-files -z -co --exclude-standard | xargs -0 touch -h -d "@$(git log -1 --format=%ct)")
+          # The standard library is built too: its sources, installed anew each run, need the same old time.
+          find "$(rustc --print sysroot)/lib/rustlib/src" -print0 | xargs -0 touch -h -d "@$(git log -1 --format=%ct)"
           python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$PROFILE" --library-only
           python3 "$RUNNER_TEMP/compat.py" probe "$ID" "$RUNNER_TEMP/answer"
       - uses: actions/upload-artifact@v4

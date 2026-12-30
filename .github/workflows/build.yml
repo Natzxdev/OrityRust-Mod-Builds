@@ -66,6 +66,8 @@ jobs:
             python3 tools/android_native_sdk.py prepare
             # Cargo goes by file times: the same ones in every run, so the cached build of the game is used as it is.
             (cd "$APP" && git ls-files -z -co --exclude-standard | xargs -0 touch -h -d "@$(git log -1 --format=%ct)")
+            # The standard library is built too: its sources, installed anew each run, need the same old time.
+            find "$(rustc --print sysroot)/lib/rustlib/src" -print0 | xargs -0 touch -h -d "@$(git log -1 --format=%ct)"
             python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$PROFILE" --library-only
             (cd "target/aarch64-linux-android/$PROFILE" && sha256sum libhorizon_android.so deps/lib*.so) > "$RUNNER_TEMP/game.sha256"
             python3 tools/android_native_sdk.py mods "$RUNNER_TEMP/libs" "$RUNNER_TEMP/$SOURCE.hmod" --profile "$PROFILE" --abi arm64-v8a
