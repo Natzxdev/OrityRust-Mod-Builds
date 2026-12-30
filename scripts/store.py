@@ -7,6 +7,7 @@
 
 Needs GH_TOKEN and GH_REPO.
 """
+import concurrent.futures
 import datetime
 import hashlib
 import json
@@ -16,13 +17,48 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 ABI = "arm64-v8a"
 PROFILE = "fast"
 
 
 def gh(*args, check=True):
-    return subprocess.run(["gh", *args], check=check, capture_output=True, text=True)
+    # The runs share one hourly allowance of API requests: one that finds it spent waits and asks again.
+    for _ in range(8):
+        done = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if not done.returncode or not re.search(r"rate limit|HTTP 429|too quickly", done.stderr, re.I):
+            break
+        # Asking for the allowance costs none of it. Some of it left means the short burst limit.
+        reset = subprocess.run(["gh", "api", "rate_limit", "-q", ".resources.core|select(.remaining==0).reset"],
+                               capture_output=True, text=True).stdout.strip()
+        wait = max(int(reset) - time.time(), 0) + 5 if reset.isdigit() else 60
+        print(f"store: GitHub's rate limit, waiting {int(wait)} s", flush=True)
+        time.sleep(wait)
+    if done.returncode and check:
+        print(done.stderr.strip()[:300], file=sys.stderr, flush=True)
+        done.check_returncode()
+    return done
+
+
+def answers(tag, folder, *suffixes):
+    """Downloads the assets of `tag` ending so. Their public addresses cost no API requests."""
+    release_id = gh("api", f"repos/{{owner}}/{{repo}}/releases/tags/{tag}", "-q", ".id").stdout.strip()
+    urls = gh("api", "--paginate", f"repos/{{owner}}/{{repo}}/releases/{release_id}/assets?per_page=100",
+              "-q", ".[].browser_download_url").stdout.split()
+
+    def save(url):
+        for wait in (2, 5, 0):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as answer:
+                    (folder / url.rsplit("/", 1)[1]).write_bytes(answer.read())
+                return
+            except OSError:
+                # One gone meanwhile (replaced, or a failure that succeeded since) is left out.
+                time.sleep(wait)
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        list(pool.map(save, (u for u in urls if u.endswith(suffixes))))
 
 
 def release(tag):
@@ -99,12 +135,11 @@ def publish(commit, source, built):
 def index(commit, folder):
     """Made again from every answer in the release, so runs beside each other lose nothing for long."""
     tag = f"mods-{commit}"
-    answers = folder / "answers"
-    answers.mkdir(exist_ok=True)
-    gh("release", "download", tag, "-p", f"*.{ABI}.json", "-p", f"*.{ABI}.failed.json", "-D", str(answers),
-       "--clobber", check=False)
+    found = folder / "answers"
+    found.mkdir(exist_ok=True)
+    answers(tag, found, f".{ABI}.json", f".{ABI}.failed.json")
     mods, failed = [], []
-    for path in sorted(answers.iterdir()):
+    for path in sorted(found.iterdir()):
         row = json.loads(path.read_text())
         if row["state"] == "done":
             job = f"{row['source'][:32]}.{row['abi']}"

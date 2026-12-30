@@ -20,7 +20,7 @@ import tomllib
 import urllib.request
 import zipfile
 
-from store import ABI, gh
+from store import ABI, answers, gh
 
 INDEX = "https://horizon-rust.github.io/horizon-mods/index.json"
 GAME = "26.3"
@@ -59,13 +59,16 @@ def wanted(index):
 
 def answered(tag):
     """The jobs of `tag` that need no run: built, or failed for good."""
-    names = gh("release", "view", tag, "--json", "assets", "-q", ".assets[].name").stdout.split()
-    done = {n.removesuffix(".json") for n in names if n.endswith(f".{ABI}.json")}
     with tempfile.TemporaryDirectory() as tmp:
-        gh("release", "download", tag, "-p", f"*.{ABI}.failed.json", "-D", tmp, "--clobber", check=False)
-        for path in pathlib.Path(tmp).iterdir():
-            if json.loads(path.read_text()).get("settled"):
-                done.add(path.name.removesuffix(".failed.json"))
+        folder = pathlib.Path(tmp)
+        answers(tag, folder, f".{ABI}.json", f".{ABI}.failed.json")
+        done = set()
+        for path in folder.iterdir():
+            if path.name.endswith(".failed.json"):
+                if json.loads(path.read_text()).get("settled"):
+                    done.add(path.name.removesuffix(".failed.json"))
+            else:
+                done.add(path.name.removesuffix(".json"))
     return done
 
 
@@ -95,8 +98,8 @@ def main(commit, dry):
                     path.write_bytes(data)
                     gh("release", "upload", "inbox", str(path), "--clobber")
                 gh("workflow", "run", "build.yml", "--ref", "main", "-f", f"build={commit}", "-f", f"source={source}")
-                # GitHub refuses a token that asks too fast.
-                time.sleep(3)
+                # Spread out: each run spends API requests of the hourly allowance players' compiles need too.
+                time.sleep(20)
             counts["started"] += 1
             print(f"{mod_id} {version['version']}", flush=True)
         except Exception as problem:
