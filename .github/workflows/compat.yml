@@ -1,0 +1,98 @@
+# Which catalog mods, and which of their versions, compile against a build. Run by hand.
+# Like build.yml, the job that compiles mod code gets no write access.
+name: compat
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        required: true
+      ids:
+        description: JSON list of mod ids
+        required: true
+permissions: {}
+env:
+  APP: /home/runner/work/OrityRust-Launcher/OrityRust-Launcher
+  BUILD: ${{ inputs.build }}
+  PROFILE: fast
+  RUSTFLAGS: -C prefer-dynamic
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJSON(inputs.ids) }}
+    steps:
+      # The same folder the APK's build uses on GitHub, so paths in the build are the same.
+      - name: OrityRust at this build's commit
+        run: |
+          sudo mkdir -p "$APP" && sudo chown -R "$USER" "$APP"
+          cd "$APP"
+          git init -q
+          git fetch -q --depth 1 https://github.com/Natzxdev/OrityRust-Launcher "$BUILD"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Android build tools, Rust and cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          cd "$APP/OrityRust"
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          RUSTFLAGS= cargo install cargo-ndk --version 3.5.4 --locked
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo/registry
+          key: cargo-${{ inputs.build }}
+          restore-keys: cargo-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.APP }}/OrityRust/target
+          key: target-${{ inputs.build }}
+      - uses: actions/checkout@v4
+        with:
+          path: store
+      - name: Try the mod's versions, newest first
+        shell: bash
+        env:
+          ID: ${{ matrix.id }}
+        run: |
+          [[ "$BUILD" =~ ^[0-9a-f]{40}$ ]]
+          cp store/scripts/compat.py "$RUNNER_TEMP/compat.py"
+          cd "$APP/OrityRust"
+          python3 tools/android_native_sdk.py prepare
+          (cd "$APP" && git ls-files -z -co --exclude-standard | xargs -0 touch -h -d "@$(git log -1 --format=%ct)")
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$PROFILE" --library-only
+          python3 "$RUNNER_TEMP/compat.py" probe "$ID" "$RUNNER_TEMP/answer"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: answer-${{ matrix.id }}
+          path: ${{ runner.temp }}/answer
+          retention-days: 3
+  report:
+    needs: probe
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: answer-*
+          path: ${{ runner.temp }}/answers
+      - run: |
+          python3 scripts/compat.py report "$RUNNER_TEMP/answers"
+          gh release view compat >/dev/null 2>&1 || gh release create compat --title compat --notes "Mod compatibility" --latest=false
+          gh release upload compat compat.json --clobber
