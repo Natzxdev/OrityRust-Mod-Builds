@@ -7,8 +7,9 @@ on:
     inputs:
       build:
         required: true
+# One per build: a newer build doesn't stop the one a release is waiting for.
 concurrency:
-  group: prebuild
+  group: prebuild-${{ inputs.build }}
   cancel-in-progress: true
 permissions: {}
 jobs:
